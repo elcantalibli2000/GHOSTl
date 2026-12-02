@@ -4,11 +4,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -36,7 +41,16 @@ data class AppInfo(
     val label: String,
     val packageName: String,
     val icon: ImageBitmap,
+    /** Монохромный слой иконки (Android 13+), если приложение его поддерживает. */
+    val mono: ImageBitmap?,
 )
+
+@RequiresApi(33)
+private fun monoBitmap(icon: AdaptiveIconDrawable): ImageBitmap? =
+    icon.monochrome?.toBitmap(216, 216)?.asImageBitmap()
+
+private fun monochromeOf(icon: Drawable): ImageBitmap? =
+    if (Build.VERSION.SDK_INT >= 33 && icon is AdaptiveIconDrawable) monoBitmap(icon) else null
 
 /** Все приложения, у которых есть значок в списке запуска. */
 fun loadApps(context: Context): List<AppInfo> {
@@ -45,10 +59,12 @@ fun loadApps(context: Context): List<AppInfo> {
     return pm.queryIntentActivities(query, 0)
         .filter { it.activityInfo.packageName != context.packageName }
         .map {
+            val icon = it.loadIcon(pm)
             AppInfo(
                 label = it.loadLabel(pm).toString(),
                 packageName = it.activityInfo.packageName,
-                icon = it.loadIcon(pm).toBitmap(128, 128).asImageBitmap(),
+                icon = icon.toBitmap(128, 128).asImageBitmap(),
+                mono = monochromeOf(icon),
             )
         }
         .distinctBy { it.packageName }
@@ -105,8 +121,10 @@ fun AppCell(
     pinned: Boolean,
     onTogglePin: () -> Unit,
     modifier: Modifier = Modifier,
+    showLabel: Boolean = true,
 ) {
     val context = LocalContext.current
+    val ink = MaterialTheme.colorScheme.onBackground
     var menu by remember { mutableStateOf(false) }
 
     Column(
@@ -122,21 +140,41 @@ fun AppCell(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Чёрно-белые круглые значки в духе Nothing
-        Image(
-            bitmap = app.icon,
-            contentDescription = app.label,
-            colorFilter = Grayscale,
-            modifier = Modifier.size(60.dp).clip(CircleShape),
-        )
-        Text(
-            text = app.label,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
+        Box(
+            modifier = Modifier
+                .size(60.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center,
+        ) {
+            val mono = app.mono
+            if (mono != null) {
+                // Монохромная иконка в цвет темы, как в Nothing OS
+                Image(
+                    bitmap = mono,
+                    contentDescription = app.label,
+                    colorFilter = ColorFilter.tint(ink),
+                    modifier = Modifier.requiredSize(90.dp),
+                )
+            } else {
+                Image(
+                    bitmap = app.icon,
+                    contentDescription = app.label,
+                    colorFilter = Grayscale,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        if (showLabel) {
+            Text(
+                text = app.label,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                color = ink,
+            )
+        }
 
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
